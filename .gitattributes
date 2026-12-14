@@ -8,3 +8,7 @@
 *.gz binary
 *.jpg binary
 docs/index.html !eol -text -diff linguist-generated
+
+docs/classico.html !eol -text -diff linguist-generated
+docs/**/*.js !eol -text -diff linguist-generated
+docs/*.js !eol -text -diff linguist-generated

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nascentes de São Paulo | Atlas 3D</title>
+<meta name="description" content="Explore as nascentes declaradas no CAR em 2021, a drenagem, a ocupação urbana e o relevo paulista nos 645 municípios.">
+<meta name="theme-color" content="#031224">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 Q1 20 8 26 A12 12 0 0 0 24 26 Q31 20 16 2' fill='%2375e7ff'/%3E%3C/svg%3E">
+<style>/*STYLES*/</style>
+</head>
+<body>
+<main id="geo">
+ <canvas id="map" aria-label="Mapa 3D do estado de São Paulo. Arraste para mover e role para ampliar. Shift e arraste para girar." tabindex="0"></canvas>
+ <div class="shade"></div><div id="names"></div>
+ <header>
+  <form role="search" id="searchbox">
+   <svg class="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></svg>
+   <input id="term" autocomplete="off" spellcheck="false" placeholder="Buscar município" role="combobox" aria-expanded="false" aria-label="Buscar entre 645 municípios" aria-controls="matches" aria-autocomplete="list">
+   <button type="button" id="state" title="Enquadrar todo o estado" aria-label="Ver estado de São Paulo">SP ↗</button>
+   <div id="matches" role="listbox" hidden></div>
+  </form>
+  <div id="shortcuts">
+   <button data-go="ourinhos">Ourinhos</button>
+   <button data-go="sao-carlos">São Carlos</button>
+   <button data-go="santos">Santos</button>
+   <button data-go="serra">Mantiqueira</button><button id="openCube" title="Ver a série histórica de Ourinhos">Cubo de dados</button>
+  </div>
+  <div id="right"><button id="help" aria-label="Fontes e controles">i</button><button id="toggle" aria-controls="layers" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg><span>Camadas</span></button></div>
+ </header>
+ <section id="layers" aria-label="Camadas visíveis">
+  <label><input type="checkbox" checked id="lights"><i class="lamp"></i>Nascentes <small>CAR 2021</small></label>
+  <label><input type="checkbox" checked id="streams"><i class="hidro"></i>Drenagem</label>
+  <label class="local"><input type="checkbox" checked id="routes"><i class="suggest"></i>Traçados hipotéticos</label>
+  <label class="local"><input type="checkbox" checked id="parcels"><i class="plot"></i>Perímetros <small>CAR 2026</small></label>
+  <label><input type="checkbox" checked id="urban"><i class="city"></i>Área construída</label>
+  <label><input type="checkbox" checked id="towns"><i class="border"></i>Municípios</label>
+  <div id="explain"></div>
+  <label class="slope">Relevo <input type="range" id="rise" min="0" max="200" value="100" step="5" aria-label="Exagero vertical"><output id="factor">1×</output></label>
+ </section>
+ <div class="controls">
+  <button title="Orientar o norte para cima" id="north" aria-label="Norte para cima"><svg id="dial" viewBox="0 0 28 28"><path d="m14 2-6 15 6-3 6 3Z" fill="#8aedff" stroke="none"/><path d="m14 26-6-9 6 3 6-3Z" fill="#56849e" stroke="none"/></svg></button>
+  <button id="plus" title="Ampliar" aria-label="Ampliar">+</button><button id="minus" title="Reduzir" aria-label="Reduzir">−</button>
+  <button id="flat" title="Alternar entre perspectiva e vista de cima">2D</button>
+ </div>
+ <div id="loader" role="status">Carregando relevo…</div>
+ <section id="inspect" hidden aria-label="Percorrer as nascentes mais próximas">
+  <button aria-label="Fechar ficha" id="dismiss">×</button>
+  <span id="tag"></span><h3 id="object"></h3>
+  <button type="button" id="coordinates" title="Copiar latitude e longitude em WGS 84"><span id="loc"></span> <span id="copy">Copiar</span></button>
+  <div id="detail" aria-live="polite"></div>
+  <p id="origin"></p>
+  <div id="trip"><button id="previous" aria-label="Nascente anterior" title="Anterior (←)">←</button>
+   <b id="rank" aria-live="polite"></b><button id="next" aria-label="Próxima nascente" title="Próxima (→)">Próxima →</button></div>
+  <div class="filters"><button id="near">Aproximar</button><button id="restart">Nova origem</button></div>
+  <label id="onlyWrap"><input type="checkbox" id="only"> <span id="onlyLabel"></span></label>
+ </section>
+ <div id="pin" hidden></div>
+ <section id="pixel" hidden aria-label="Pixel da nascente e matriz do entorno">
+  <div class="pHead">
+   <button id="minipixel" aria-expanded="true" aria-controls="pContent" title="Recolher ou mostrar o pixel">Pixel e entorno <span>5 × 5</span></button>
+   <span id="pStep"></span><button id="pixelHistory" title="Abrir a série temporal em Ourinhos">Histórico</button>
+   <button id="enlarge" title="Ampliar a vista de cima e consultar os parâmetros" aria-label="Ampliar pixel e bandas">Ampliar ↗</button>
+  </div>
+  <div id="pContent">
+   <div class="chooser"><select id="param" aria-label="Banda ou parâmetro"></select><button id="matrixList" aria-pressed="false">Valores</button></div>
+   <div id="pViews">
+    <div class="photoColumn">
+     <div id="ortho"><img id="orthoframe" alt="Ortofoto do entorno do ponto selecionado com o norte para cima" hidden referrerpolicy="no-referrer">
+      <svg id="cells" viewBox="0 0 500 500" role="img" aria-label="A grade tem 25 células. O ponto amarelo marca a posição declarada."></svg>
+      <b aria-hidden="true">↑ N</b>
+     </div>
+     <div class="pxCaption"><a id="photoCredit" target="_blank" rel="noopener noreferrer" href="https://datageo.ambiente.sp.gov.br/geoportal/catalog/search/resource/details.page?uuid=%7B7665C108-A2FF-49D8-A1EF-A6968BA6016A%7D" hidden>Ortofoto IGC-SP 2023/24</a><span id="pOffline">Vista de cima</span></div>
+    </div>
+    <div class="matrixColumn">
+     <div id="matrix" role="group" aria-label="Matriz da célula e das 24 vizinhas"></div>
+     <div class="pxCaption" id="pDate"></div>
+    </div>
+   </div>
+   <div id="pTable" hidden tabindex="0" aria-label="Valores do pixel da nascente"></div>
+   <div id="pFoot"><span id="pUnits"></span><strong id="pValue"></strong></div>
+   <div id="pWarning" hidden></div>
+   <div id="pExtra" hidden><span id="pScene"></span><button id="download" type="button">Baixar CSV</button></div>
+  </div>
+ </section>
+ <footer>
+  <div id="lead"><div class="eyebrow">Nascentes de São Paulo</div><h1 id="location">Ourinhos</h1>
+   <p id="caption">270.637 declarações em SP em 2021</p>
+   <button id="nearby" title="Ordenar as nascentes pela distância ao centro atual do mapa"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.25"/><circle cx="12" cy="12" r="2.1" fill="currentColor"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg><span>Nascentes próximas</span><span aria-hidden="true">→</span></button>
+  </div>
+  <div id="scale"><div id="ruler"></div><span id="dist"></span></div>
+ </footer>
+ <div class="bottom"><span id="instructions">Arraste para mover &nbsp; / &nbsp; Role para ampliar &nbsp; / &nbsp; Shift + arraste para girar &nbsp; / &nbsp; Clique em uma nascente</span><button id="source">Fontes e método ↗</button></div>
+ <dialog id="cube" aria-label="Cubo histórico de Ourinhos">
+  <div class="cube-head">
+   <div><h2>Cubo de dados</h2><p id="cubePoint">Ourinhos - SP</p></div>
+   <div class="switch" id="cubeNav"><button id="matrixView" aria-pressed="true">Matriz</button><button id="countView" aria-pressed="false">Passagens</button><button id="trainView" aria-pressed="false">Como treinar</button></div>
+   <button id="leaveCube" aria-label="Voltar ao mapa" title="Fechar (Esc)">×</button>
+  </div>
+  <div id="cubeBusy" role="status">Lendo a série histórica…</div>
+  <section id="history" hidden>
+   <div class="cubeIntro">
+    <div><b>84 meses × 30 canais × 5 × 5</b><span id="histTotal"></span></div>
+    <div class="switch"><button id="nativeView" aria-pressed="true">Grade do produto</button><button id="uniformView" aria-pressed="false">Grade comum de 60 m</button></div>
+   </div>
+   <div class="cubeBody">
+    <div class="timeColumn">
+     <div class="scrollYears"><div class="chartBody">
+      <div class="yearLine"><span>Ano</span><div id="years"></div></div><div class="years"><span>Canal</span><div id="monthNames"></div></div>
+      <div class="chartLine"><div id="channelRows"></div>
+       <div id="timeGrid" tabindex="0" role="application" aria-label="Série temporal do pixel central. Use esquerda e direita para trocar o mês e cima e baixo para trocar a banda."></div>
+      </div>
+     </div></div>
+     <div class="colorKey">Pixel central por mês. Selecione um valor para ver os 24 vizinhos. <b>—</b> Sem cena ou dado válido.</div>
+    </div>
+    <div class="slice">
+     <div class="monthChoice"><button id="prevMonth" aria-label="Mês anterior">‹</button><select id="month" aria-label="Mês da série"></select><button id="nextMonth" aria-label="Mês seguinte">›</button></div>
+     <select id="cubeBand" aria-label="Canal histórico"></select>
+     <p id="sliceInfo"></p>
+     <div id="patch" aria-label="Vizinhança na data e no canal escolhidos"></div>
+     <div id="valInfo" aria-live="polite"></div>
+     <div id="sliceSource"></div>
+    </div>
+   </div>
+   <div class="cubeBottom"><div id="cubeExplain"></div><button id="cubeExport">Baixar 84 meses em CSV ↓</button></div>
+  </section>
+  <section id="acquisitions" hidden>
+   <div class="obsTop"><h3>Quantas imagens chegam ao pixel?</h3><p>Datas com imagem / valores válidos por banda até 31/12/25. O período abaixo pode ser mais longo que os sete anos do cubo mensal.</p></div>
+   <div class="observed"><div id="obsYear"></div>
+    <div class="rawdata"><select id="rawBand" aria-label="Banda por data de passagem"></select>
+     <div class="rawYear"><select id="rawYear" aria-label="Ano da passagem"></select><span id="obsSum"></span></div>
+     <div id="observations"></div>
+     <button id="obsExport">Baixar todas as datas em CSV ↓</button>
+    </div>
+   </div>
+   <p class="obsNote">Intervalo nominal por satélite ou constelação. Para o radar usamos apenas a órbita descendente 24, de repetição nominal de 12 dias por satélite. O par Landsat 8 e 9 tem defasagem de 8 dias. A qualidade e o plano de aquisição alteram os totais.</p>
+  </section>
+  <section id="training" hidden>
+   <div id="trainHeader"><h3>Onde procurar uma nascente?</h3><p>O alvo é o ponto central. Cada amostra reúne o histórico desse ponto e o dos vizinhos.</p></div>
+   <div class="train-controls">
+    <label>Período<select id="depth"><option value="24">2019–2020, antes do CAR 2021</option><option value="12">2020, doze meses</option><option value="84">2019–2025, exploração histórica</option></select></label>
+    <label>Entorno<select id="widthTrain"><option value="1">Só o centro</option><option value="3">3 × 3</option><option value="5" selected>5 × 5</option></select></label>
+    <label>Canais<select id="whichInputs"><option value="active">Com observação válida</option><option value="all">Todos os 30</option></select></label>
+   </div>
+   <div class="tensor">
+    <div><div id="tensorPreview"></div><p id="tensorCaption"></p></div>
+    <div><span>Entrada na grade de 60 m</span><strong id="tensorShape"></strong><p id="tensorCount"></p><p id="tensorMissing"></p></div>
+   </div>
+   <div class="trainGuide">
+    <div><b>1. Preparar os canais</b><p>Alinhar os meses, padronizar cada banda com dados de treino e usar uma máscara de validade. Nuvens e meses sem cena ficam marcados.</p></div>
+    <div><b>2. Ensinar o modelo</b><p>Usar as declarações como exemplos positivos sujeitos a erro. Amostrar locais sem rótulo em relevo comparável. A ausência no CAR não prova ausência de nascente.</p></div>
+    <div><b>3. Testar fora da bacia</b><p>Separar bacias antes de extrair as janelas. Bloquear sobreposições entre treino e teste. Comparar o centro isolado ao entorno e conferir as candidatas em campo.</p></div>
+   </div>
+   <details class="exampleTrain"><summary>Exemplo de modelo e validação</summary>
+    <p>Uma CNN 2D pode resumir cada mês. Uma GRU combina esses resumos no tempo e uma camada final ordena os pontos para vistoria. Treinar com positivos e dados não rotulados (PU) exige estimar a prevalência e estudar o viés de declaração. Começar com uma comparação simples por árvores usando o centro, a média e a dispersão dos vizinhos.</p>
+    <p>Na vistoria independente, registrar quantas candidatas foram confirmadas entre as primeiras k e quantas nascentes verificadas o modelo recuperou. Comparar com o mesmo número de visitas por relevo e distância à drenagem. Reservar também áreas de baixa pontuação para medir omissões.</p>
+   </details>
+   <p class="trainLimit"><b>Do DL ao nível freático.</b> As candidatas confirmadas em campo ajudam a localizar descargas no modelo de fluxo subterrâneo. Combinar relevo, recarga e condutividade hidráulica. Calibrar e testar a cota do lençol em poços distintos. A profundidade é a cota do terreno menos a cota do lençol.</p>
+  </section>
+ </dialog>
+ <dialog id="information">
+  <form method="dialog"><button aria-label="Fechar">×</button></form>
+  <p class="eyebrow">Atlas 3D</p><h2>Nascentes de São Paulo</h2>
+  <p>Procure qualquer um dos 645 municípios. Clique duas vezes para aproximar. Use Shift ou o botão direito ao arrastar para girar e inclinar. No celular, mova com um dedo e use dois para girar, inclinar e ampliar. As setas movem o mapa, + e − mudam a escala, e a tecla 0 mostra todo o estado.</p>
+  <h3>Como ler o mapa</h3>
+  <p>Os feixes azuis marcam posições declaradas no <a href="https://consulta.car.gov.br/" target="_blank" rel="noopener">CAR</a>. A extração de 2021 reúne 270.637 declarações em 267.852 posições distintas. O arredondamento para uma grade de coordenadas de 1 m em projeção Mercator resulta em 267.722 posições no mapa. As vistas amplas exibem uma amostra. Na escala local, cada feixe representa uma posição e reúne as declarações coincidentes.</p>
+  <p>Os totais municipais vêm da interseção dos pontos arredondados com a <a href="https://www.ibge.gov.br/geociencias/organizacao-do-territorio/malhas-territoriais/15774-malhas.html" target="_blank" rel="noopener">malha do IBGE de 2021</a> antes da simplificação visual. Há 105 declarações sem interseção, incluídas apenas no total estadual. Um município sem registros nessa camada ainda pode ter nascentes.</p>
+  <p>Em <b>Nascentes próximas</b>, a origem é o centro da vista. Se clicar em um feixe, ele passa a ser a origem. As setas percorrem as posições por distância em linha reta sobre a esfera, mesmo ao cruzar municípios. Se preferir, limite a lista ao município inicial. <b>Nova origem</b> refaz a ordenação a partir da nascente em foco.</p>
+  <p>Os traçados amarelos são hipóteses de ligação à <a href="https://dadosabertos.sp.gov.br/dataset/hidrografia" target="_blank" rel="noopener">rede hidrográfica de SP</a>. O cálculo usou relevo corrigido para depressões, escoamento por oito vizinhos e encontro com uma linha mapeada. O modelo gerou 225.277 ligações. Depois de reunir os pontos coincidentes, o mapa mostra 225.169 traçados. A validação exige vistoria de campo.</p>
+  <p>Os nomes acompanham os trechos identificados na base hidrográfica paulista (campo NomeTrecho). A ficha só indica o destino de um traçado se o final coincidir com um trecho nomeado sem ambiguidade. O nome do curso d’água não identifica a nascente.</p>
+  <p>Os perímetros são as geometrias declaradas no CAR, extração de 16/07/26 via <a href="https://source.coop/tristangruppwri/cadastral/brazil-car-area-imovel" target="_blank" rel="noopener">Source Cooperative</a>. Os limites podem ter mudado desde 2021 e não comprovam propriedade. A visualização exclui cadastros cancelados, nomes e identificadores dos imóveis.</p>
+  <h3>Pixel, bandas e vizinhança</h3>
+  <p>As coordenadas são latitude e longitude em graus decimais (WGS 84). Cada posição tem uma janela de 5 × 5 pixels do <a href="https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED" target="_blank" rel="noopener">Sentinel-2 L2A</a>, com data na ficha e reflectância multiplicada por 10.000. A área observada muda com a banda. A marca amarela representa a declaração e pode ficar fora do centro geométrico do pixel. SCL é a classificação automática da cena.</p>
+  <p>Ao abrir a ficha com internet, o navegador solicita apenas o recorte geográfico à <a href="https://datageo.ambiente.sp.gov.br/geoportal/catalog/search/resource/details.page?uuid=%7B7665C108-A2FF-49D8-A1EF-A6968BA6016A%7D" target="_blank" rel="noopener noreferrer">ortofoto IGC-SP 2023/24 do DataGEO</a>, com 25 cm de resolução de origem. A foto é uma referência visual de outra data. Sem ela, fica a grade da variável selecionada.</p>
+  <p>O <button class="inText" id="infoCube">cubo de Ourinhos</button> contém as 140 posições do município. Use a grade do produto para inspecionar os valores e a grade comum para comparar a mesma área. Há uma cena selecionada por missão e mês quando disponível. A contagem de passagens usa todas as datas cobertas pelo recorte antes da seleção. Os produtos processados contêm dados modificados do Copernicus Sentinel e dados Landsat do USGS. Os sinais espectrais não confirmam a presença de água subterrânea.</p>
+  <h3>Relevo e cidade</h3>
+  <p>Relevo baseado em <a href="https://www.earthdata.nasa.gov/data/instruments/srtm" target="_blank" rel="noopener">SRTM</a>, via <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Mapzen</a>, com detalhe de cerca de 30 m. A ampliação adicional facilita a inspeção dos vetores. A precisão de armazenamento dos pontos não representa a precisão da medição em campo. O exagero vertical aparece no controle Relevo.</p>
+  <p>A área construída vem do <a href="https://human-settlement.emergency.copernicus.eu/ghs_buS2023.php" target="_blank" rel="noopener">GHSL 2020</a> nas vistas amplas e do <a href="https://esa-worldcover.org/en/data-access" target="_blank" rel="noopener">ESA WorldCover 2021</a> na escala local. As cores representam cobertura horizontal. A superfície de água na visão geral usa dados da Comissão Europeia, JRC e Google. Limites municipais do IBGE, simplificados. Sedes via <a href="https://github.com/kelvins/municipios-brasileiros" target="_blank" rel="noopener">Municípios Brasileiros</a>.</p>
+  <a href="https://github.com/gustavopmenezes/nascentes-sp" rel="noopener" target="_blank">Código e documentação no GitHub ↗</a><p><a href="classico.html">Abrir a versão compacta em um arquivo</a></p>
+ </dialog>
+</main>
+<script>/*APP*/</script>
+</body>
+</html>

@@ -69,6 +69,7 @@ export class Valley {
       this.scene.remove(obj);obj.geometry.dispose();obj.material.dispose()
     }
     this.texture?.dispose()
+    this.data?.layers?.dispose?.()
     this.groupIndex=-1
     this.selected=null
   }
@@ -85,15 +86,16 @@ export class Valley {
     const params={...this.opts,scaleY:1,screen:new THREE.Vector2(),pix:1,density:1,clockTime:0,dist:140,
       extent:new THREE.Vector2(this.width,this.height),texel:new THREE.Vector2(1/m.w,1/m.h),
       isState:this.state?1:0,sun:new THREE.Vector3(-.46,.62,-.81).normalize(),
-      atlas:this.texture,baseline:m.median}
+      atlas:this.texture,baseline:m.median,...data.layers?.uniforms}
     this.u=Object.fromEntries(Object.entries(params).map(([k,v])=>[k,{value:v}]))
-    const stride = this.soft?3:2
+    const stride = data.stride || (this.soft?3:2)
     const mesh=new THREE.Mesh(
       new THREE.PlaneGeometry(1,1,Math.ceil(m.w/stride),Math.ceil(m.h/stride)),
-      shader(S.terrainVertex,S.terrainFragment,this.u,{side:THREE.DoubleSide})
+      shader(S.terrainVertex,data.layers?.fragment||S.terrainFragment,this.u,{side:THREE.DoubleSide})
     )
     mesh.frustumCulled=false;this.scene.add(mesh)
-    this.reset()
+    if(data.pose)this.pose=data.pose
+    else this.reset()
     this.present()
     if(!this.next) this.next=requestAnimationFrame(this.frame)
   }
@@ -110,7 +112,7 @@ export class Valley {
     }
     this.selected=null
     this.groupIndex=group
-    this.groups=lamps(this.data,group)
+    this.groups=this.data.groups||lamps(this.data,group)
     const coords=new Float32Array(4*this.groups.length)
     for(const [i,p] of this.groups.entries()){
       const random=Math.sin((p.key+7)*12.9898)*43758.5453
@@ -120,17 +122,17 @@ export class Valley {
     const pgeom=new THREE.BufferGeometry()
     pgeom.setAttribute('position',new THREE.BufferAttribute(new Float32Array(3*this.groups.length),3))
     pgeom.setAttribute('datum',new THREE.BufferAttribute(coords,4))
-    this.stars=new THREE.Points(pgeom,shader(S.starVertex,S.starFragment,this.u,add))
+    this.stars=new THREE.Points(pgeom,shader(this.data.layers?.starVertex||S.starVertex,S.starFragment,this.u,add))
     const plane=new THREE.PlaneGeometry(1,1)
     const rgeom=new THREE.InstancedBufferGeometry()
     rgeom.index=plane.index;rgeom.setAttribute('position',plane.getAttribute('position'))
     rgeom.setAttribute('datum',new THREE.InstancedBufferAttribute(coords,4))
     rgeom.instanceCount=this.groups.length
-    this.rays=new THREE.Mesh(rgeom,shader(S.rayVertex,S.rayFragment,this.u,{...add,side:THREE.DoubleSide}))
+    this.rays=new THREE.Mesh(rgeom,shader(this.data.layers?.rayVertex||S.rayVertex,S.rayFragment,this.u,{...add,side:THREE.DoubleSide}))
     this.rays.material.forceSinglePass=true
     this.stars.frustumCulled=this.rays.frustumCulled=false
     this.scene.add(this.rays,this.stars)
-    this.max=Math.max(...this.groups.map(g=>g.n))
+    this.max=Math.max(1,...this.groups.map(g=>g.n))
     this.opts.minN=Math.min(this.max,this.opts.minN)
   }
   rotate(yaw,pitch){
@@ -149,7 +151,7 @@ export class Valley {
   }
   project(g,out=visible){
     const {width,height}=this
-    return out.set((g.u-.5)*width,(g.elev-this.meta.median)*this.u.scaleY.value+.28,(g.v-.5)*height).project(this.camera)
+    return out.set((g.u-.5)*width,(g.elev-this.meta.median)*this.u.scaleY.value+(this.data.layers?Math.min(this.pose.distance*.0025,.25):.28),(g.v-.5)*height).project(this.camera)
   }
   pick(x,y){
     let best=21*21,hit=null
@@ -182,11 +184,11 @@ export class Valley {
     const m=this.meta
     this.u.scaleY.value=rise*this.width/(m.w*m.meters)
     const a=yaw*DEG, b=pitch*DEG
-    const group=this.state?(dist>=205?9:dist>=135?6:dist>=68?4:2):1
+    const group=this.data.groups?1:this.state?(dist>=205?9:dist>=135?6:dist>=68?4:2):1
     if(this.groupIndex!==group)this.makeLights(group)
     const y=(elevation(this.data,x/this.width+.5,z/this.height+.5)-m.median)*this.u.scaleY.value
     const bx=x+dist*Math.sin(a)*Math.cos(b),bz=z+dist*Math.cos(a)*Math.cos(b)
-    const minY=(elevation(this.data,bx/this.width+.5,bz/this.height+.5)-m.median)*this.u.scaleY.value+6
+    const minY=(elevation(this.data,bx/this.width+.5,bz/this.height+.5)-m.median)*this.u.scaleY.value+(this.data.layers?Math.min(dist*.055,4):6)
     this.camera.position.set(bx,Math.max(minY,y+dist*Math.sin(b)),bz)
     this.camera.lookAt(x,y,z)
     this.camera.updateMatrixWorld()
@@ -195,7 +197,7 @@ export class Valley {
     this.u.clockTime.value=this.phase
     this.u.screen.value.set(this.w*this.dpr,this.h*this.dpr)
     this.u.pix.value=this.dpr*clamp(this.h/800,.75,1.9)
-    this.u.density.value=this.state?.9:clamp(130/dist,.7,1.8)
+    this.u.density.value=this.data.layers?this.data.layers.density:this.state?.9:clamp(130/dist,.7,1.8)
     if(this.selected&&(this.selected.n<this.opts.minN||!this.opts.heat))this.selected=null
     this.rays.visible=this.opts.heat>0 && this.opts.rayScale>0
     this.stars.visible=this.opts.heat>0
@@ -220,7 +222,7 @@ export class Valley {
     this.combine.uniforms.image.value=base.texture
     this.combine.uniforms.glow.value=v1.texture
     this.combine.uniforms.halo.value=v2.texture
-    this.combine.uniforms.strength.value=this.state?.63:1.28
+    this.combine.uniforms.strength.value=this.data.layers?(this.state?.58:.83):(this.state?.63:1.28)
     r.setRenderTarget(null)
     r.render(this.postScene,this.postCamera)
   }
