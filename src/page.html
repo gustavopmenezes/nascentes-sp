@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#041229">
+<meta name="description" content="Atlas interativo com o relevo e as nascentes declaradas no Cadastro Ambiental Rural de São Paulo em 2021.">
+<title>Nascentes de São Paulo | Atlas 3D</title>
+<style>/* css */</style>
+</head>
+<body>
+<main aria-label="Atlas das nascentes de São Paulo">
+  <canvas id="map" tabindex="0" aria-label="Mapa em perspectiva. Arraste para girar, use a roda para ampliar e clique na luz para ver a contagem."></canvas>
+  <canvas id="fallback" hidden aria-label="Mapa de relevo e nascentes em planta"></canvas>
+  <div class="vignette overlay"></div>
+  <div class="headline overlay">
+    <div class="brand">
+     <svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5" aria-hidden="true">
+      <path d="M16 2v14m-5-8v5m10-5v5M6 16C-3 21 6 26 16 26s19-5 10-10M2 23c3 8 24 8 28 0"/><ellipse cx="16" cy="19" rx="7" ry="2.7"/><circle cx="16" cy="18" r="1" fill="currentColor"/>
+     </svg>
+     <span>Nascentes de São Paulo</span>
+    </div>
+    <h1 id="title">Serra da Mantiqueira</h1>
+    <p id="count" role="status">Preparando a vista…</p>
+  </div>
+  <div id="tools" class="tools overlay">
+    <button type="button" id="data" aria-label="Dados e método" title="Dados e método">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.3"/></svg><span>Dados</span>
+    </button>
+    <button type="button" id="layers" aria-expanded="false" aria-controls="options" title="Camadas do mapa">
+      <svg viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5-10-5Z M2 12l10 5 10-5M2 16l10 5 10-5"/></svg><span>Camadas</span>
+    </button>
+  </div>
+  <aside class="glass overlay" id="options" hidden aria-label="Opções de visualização">
+    <div class="row"><h2>Camadas</h2><button class="close" id="hideLayers" aria-label="Fechar camadas">×</button></div>
+    <label><input type="checkbox" id="points" checked> Nascentes declaradas</label>
+    <label><input type="checkbox" id="rays" checked> Feixes luminosos</label>
+    <label><input type="checkbox" id="water" checked> Água e drenagem</label>
+    <label><input type="checkbox" id="lines"> Curvas de nível</label>
+    <label><input type="checkbox" id="haze" checked> Névoa</label>
+    <label for="amount">Registros por feixe <output id="amountText"></output></label>
+    <input type="range" min="1" max="15" id="amount" value="1" step="1">
+    <label for="rise">Exagero vertical <output id="riseText"></output></label>
+    <input type="range" min=".5" max="10" id="rise" value="3" step=".05">
+    <button id="restore" class="textlink">Restaurar a vista</button>
+  </aside>
+  <div id="nav" class="nav overlay">
+    <button id="north" aria-label="Orientar o norte para cima" title="Norte para cima (N)">
+     <svg id="needle" viewBox="0 0 36 48" fill="none"><text x="18" y="10">N</text><path d="M18 14 26 42 18 36 10 42Z" fill="#95eaff" stroke="none"/><path d="M18 14 26 42 18 36Z" fill="#288da6" stroke="none"/></svg>
+    </button>
+    <div class="rail glass">
+    <button id="plus" title="Aproximar (+)" aria-label="Aproximar"><svg viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></svg></button>
+    <button id="minus" title="Afastar (−)" aria-label="Afastar"><svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg></button>
+    <button id="top" title="Alternar perspectiva e vista superior (V)" aria-label="Alternar vista superior e perspectiva" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 18 9 7l4 6 3-4 6 9H2Z"/><circle cx="16" cy="5" r="1.5"/></svg></button>
+    <button id="reset" title="Recentrar (R)" aria-label="Recentrar a câmera"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+    </div>
+    <button class="glass" id="orbit" title="Órbita lenta (espaço)" aria-label="Girar lentamente" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M4.5 8C8 5 22 6 22 12S4 20 2 13Q1 11 4 9m.5-4V9l4 1"/><circle cx="12" cy="11" r="1.4"/></svg>
+    </button>
+  </div>
+  <div id="pin" hidden class="overlay"><i></i><div class="glass"><button id="unpin" aria-label="Fechar leitura">×</button><strong id="qty"></strong><p id="height"></p><p id="position"></p></div></div>
+  <div class="bottom overlay">
+   <div class="memo">
+    <div class="key"><span id="labelPoints"><i class="source"></i>Nascentes declaradas</span><span id="labelWater"><i class="river"></i>Água e drenagem estimada</span></div>
+    <span class="how" id="how">Arraste para girar &nbsp; / &nbsp; Shift para mover &nbsp; / &nbsp; Clique em um feixe</span>
+   </div>
+   <nav id="places" class="glass" aria-label="Recortes do atlas">
+     <button data-region="sp">Estado de SP</button>
+     <button data-region="mantiqueira" aria-pressed="true">Mantiqueira</button>
+     <button data-region="cantareira">Cantareira</button>
+     <button data-region="saocarlos">São Carlos</button>
+     <button data-region="serra">Serra do Mar</button>
+   </nav>
+   <footer><span id="scale"></span><span>CAR 2021 &nbsp; NASA SRTM &nbsp; IBGE &nbsp; Source: EC JRC/Google</span></footer>
+  </div>
+  <div id="busy" role="status">Lendo o relevo…</div>
+</main>
+<dialog id="about" class="glass">
+ <form method="dialog"><button class="close" aria-label="Fechar ficha">×</button></form>
+ <div class="brand">Nascentes de São Paulo</div>
+ <h2>O que as luzes indicam?</h2>
+ <p>Cada luz representa um grupo de registros do <a target="_blank" rel="noopener" href="https://consulta.car.gov.br/">Cadastro Ambiental Rural</a> em 2021. Há <b>270.637 registros</b> em <b>267.852 coordenadas distintas</b> na extração estadual. A declaração de um imóvel pode coincidir com outra.</p>
+ <p>Uma nascente registrada ainda precisa de verificação em campo. Uma área escura também pode conter nascentes. A altura dos feixes é um recurso visual. Para saber a contagem, selecione uma luz.</p>
+ <h3 id="scope"></h3><p id="resolution"></p>
+ <button id="download">Baixar contagens em CSV ↓</button>
+ <h3>Relevo e água</h3>
+ <p>Relevo <a target="_blank" rel="noopener" href="https://developers.google.com/earth-engine/datasets/catalog/USGS_SRTMGL1_003">NASA SRTM</a>, em projeção Web Mercator, com exagero vertical ajustável. O <a target="_blank" rel="noopener" href="https://servicodados.ibge.gov.br/api/docs/malhas?versao=3">limite estadual do IBGE</a> é generalizado. As demais vistas são recortes retangulares, sem delimitação administrativa.</p>
+ <p>Traços azuis combinam a drenagem potencial estimada com D8 e a água detectada em pelo menos 65% das observações do <a href="https://developers.google.com/earth-engine/datasets/catalog/JRC_GSW1_4_GlobalSurfaceWater" target="_blank" rel="noopener">Global Surface Water v1.4</a> (1984–2021). Na vista estadual usa-se o máximo por célula. A rede é ilustrativa e não mede vazão.</p>
+ <p><a href="https://doi.org/10.1038/nature20584" target="_blank" rel="noopener">Pekel et al. (2016), Nature 540, 418–422.</a> Source: EC JRC/Google.</p>
+ <h3>Navegação</h3><p>Setas para girar e inclinar, Shift e setas para mover, + e − para o zoom, V para a vista superior, R para recentrar e espaço para orbitar. No toque, use dois dedos para deslocar e ampliar. Esc fecha os painéis.</p>
+</dialog>
+<noscript>Ative o JavaScript para explorar as cinco regiões do mapa.</noscript>
+<!-- three-license -->
+<script>/* atlas */</script>
+<script>/* viewer */</script>
+</body>
+</html>

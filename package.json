@@ -1,0 +1,25 @@
+{
+  "name": "nascentes-sp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atlas de nascentes declaradas no estado de São Paulo, com relevo e drenagem em 3D.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "check": "npm run test && npm run build",
+    "verify": "node tests/verify.mjs",
+    "export": "npm run check && node -e \"require('node:fs').copyFileSync('dist/index.html','docs/index.html')\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.57.0"
+  }
+}
