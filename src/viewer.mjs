@@ -228,7 +228,8 @@ export class Valley {
   }
   frame(t){
     this.next=requestAnimationFrame(this.frame)
-    if(document.hidden||!this.data)return
+    if(document.hidden||!this.data||this.paused)return
+    this.tick?.(t)
     const elapsed=t-this.last
     if(!this.dirty && !this.drift && (this.still || this.soft || elapsed < 70))return
     if(!this.dirty && this.drift && elapsed < 31)return
@@ -236,6 +237,7 @@ export class Valley {
     if(this.drift)this.pose.yaw+=dt*2.7
     if(!this.still)this.phase+=dt
     this.last=t
+    this.frames=(this.frames||0)+1
     this.present()
   }
   dispose(){

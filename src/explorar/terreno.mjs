@@ -125,28 +125,39 @@ export function layerSet(data,index,soft){
  const w=spec.w*spec.step,h=spec.h*spec.step
  const town=new THREE.DataTexture(data.urban,spec.w,spec.h,THREE.RGFormat)
  town.magFilter=town.minFilter=THREE.LinearFilter;town.needsUpdate=true
- const n=soft?1792:2560,cv=makeCanvas(n),ctx=cv.getContext('2d',{alpha:false})
- const lines=new THREE.CanvasTexture(cv);lines.flipY=false
- lines.colorSpace=THREE.NoColorSpace
- lines.minFilter=THREE.LinearMipmapLinearFilter;lines.magFilter=THREE.LinearFilter
+ const n=soft?1792:2560
+ // Folha = tela 2D e a textura que a leva à placa. A segunda só existe depois do primeiro voo.
+ function sheet(){
+  const cv=makeCanvas(n),tex=new THREE.CanvasTexture(cv)
+  tex.flipY=false;tex.colorSpace=THREE.NoColorSpace
+  tex.minFilter=THREE.LinearMipmapLinearFilter;tex.magFilter=THREE.LinearFilter
+  return {cv,ctx:cv.getContext('2d',{alpha:false}),tex,key:'',extent:new THREE.Vector4(0,0,1,1),reach:0,cx:0,cy:0,span:0}
+ }
+ let front=sheet(),back=null
  const localExtent=new THREE.Vector4(0,0,1,1)
- let key=''
- const params={geographical:town,pattern:lines,localExtent,urban:1,parcels:0,towns:1,routes:1,localNet:Number(kind==='r')}
- function draw({x,y,d,yaw},chosen){
-  const side=kind==='s'?Math.min(w,Math.max(6000,Math.pow(1.6,Math.ceil(Math.log(d)/Math.log(1.6)))*2.7)):Math.min(w,Math.pow(1.5,Math.ceil(Math.log(d)/Math.log(1.5)))*3.2)
+ const params={geographical:town,pattern:front.tex,localExtent,urban:1,parcels:0,towns:1,routes:1,localNet:Number(kind==='r')}
+ // Recorte que serve à câmera: lado, canto e a chave que identifica o desenho.
+ function plan({x,y,d},chosen){
+  const base=kind==='s'?1.6:1.5,bucket=Math.pow(base,Math.ceil(Math.log(d)/Math.log(base)))
+  const side=kind==='s'?Math.min(w,Math.max(6000,bucket*2.7)):Math.min(w,bucket*3.2)
   const shift=side*.125
   const left=side>=w?spec.x:Math.round(x/shift)*shift-side*.5
   const top=side>=h?spec.y:Math.round(y/shift)*shift-side*.5
-  const id=[side,left,top,chosen?.key].join('/')
-  if(id===key)return
-  key=id
-  const scale=n/side
-
-  localExtent.set((left-spec.x)/w,(top-spec.y)/h,side/w,side/h)
+  return {side,left,top,bucket,d,chosen,id:[side,left,top,chosen?.key].join('/')}
+ }
+ function paint(sh,{side,left,top,bucket,d,chosen,id}){
+  if(id===sh.key)return false
+  sh.key=id
+  const scale=n/side,ctx=sh.ctx
+  sh.extent.set((left-spec.x)/w,(top-spec.y)/h,side/w,side/h)
+  // até que distância e a que afastamento do centro esta folha serve à câmera
+  sh.reach=bucket;sh.cx=left+side/2;sh.cy=top+side/2;sh.span=side>=w?Infinity:side*.13
   ctx.globalCompositeOperation='source-over'
   ctx.fillStyle='black';ctx.fillRect(0,0,n,n)
   ctx.globalCompositeOperation='lighter'
   ctx.lineCap='round';ctx.lineJoin='round'
+  // Só entram no traço as linhas que tocam o recorte desenhado. A caixa de cada linha é calculada uma vez.
+  const x1=left-8,y1=top-8,x2=left+side+8,y2=top+side+8
   function batch(color,size,lines,divisor=1){
    if(!lines.length)return
    ctx.strokeStyle=color;ctx.lineWidth=size
@@ -154,6 +165,18 @@ export function layerSet(data,index,soft){
    for(let k=0;k<lines.length;k++){
     const p=lines[k]
     if(p.length<4)continue
+    let box=p.box
+    if(!box){
+     box=p.box=[Infinity,Infinity,-Infinity,-Infinity]
+     for(let j=0;j<p.length;j+=2){
+      const u=p[j],v=p[j+1]
+      if(u<box[0])box[0]=u
+      if(u>box[2])box[2]=u
+      if(v<box[1])box[1]=v
+      if(v>box[3])box[3]=v
+     }
+    }
+    if(box[2]/divisor<x1||box[0]/divisor>x2||box[3]/divisor<y1||box[1]/divisor>y2)continue
     ctx.moveTo((p[0]/divisor-left)*scale,(p[1]/divisor-top)*scale)
     for(let j=2;j<p.length;j+=2)ctx.lineTo((p[j]/divisor-left)*scale,(p[j+1]/divisor-top)*scale)
     if(k%420===419){ctx.stroke();ctx.beginPath()}
@@ -175,8 +198,29 @@ export function layerSet(data,index,soft){
    batch('#00fc00',3.2*px,paths)
    if(chosen?.path?.length)batch('#00ff00',5*px,[chosen.path])
   }
-  lines.needsUpdate=true
+  sh.tex.needsUpdate=true
+  return true
  }
- return {fragment,starVertex,rayVertex,draw,density:kind==='s'?.72:kind==='m'?.61:.8,uniforms:params,
-  dispose(){town.dispose();lines.dispose();cv.width=cv.height=1}}
+ function draw(cam,chosen){
+  if(paint(front,plan(cam,chosen)))localExtent.copy(front.extent)
+ }
+ // Num voo, o desenho do destino é preparado fora da vista e já enviado à placa. `flip` troca as folhas sem redesenhar.
+ let ready=false
+ function ahead(cam,chosen,renderer){
+  const q=plan(cam,chosen)
+  ready=q.id!==front.key
+  if(!ready)return
+  back||=sheet()
+  if(paint(back,q))renderer.initTexture(back.tex)
+ }
+ const fits=cam=>ready&&cam.d<=back.reach*1.001&&Math.abs(cam.x-back.cx)<=back.span&&Math.abs(cam.y-back.cy)<=back.span
+ function flip(u){
+  if(!ready)return
+  ready=false
+  ;[front,back]=[back,front]
+  u.pattern.value=front.tex
+  localExtent.copy(front.extent)
+ }
+ return {fragment,starVertex,rayVertex,draw,ahead,fits,flip,density:kind==='s'?.72:kind==='m'?.61:.8,uniforms:params,
+  dispose(){town.dispose();for(const sh of [front,back])if(sh){sh.tex.dispose();sh.cv.width=sh.cv.height=1}}}
 }

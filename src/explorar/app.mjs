@@ -16,6 +16,8 @@ if(embedded)window.parent.postMessage('atlas-ready','*')
 const raw=Object.fromEntries(new URLSearchParams(location.search))
 let world,index,V,selected=null,activeCity=null,seq=0,inflight='',queued=0,cam={x:0,y:0,d:350,pitch:36,yaw:13}
 let tour=null,searchToken=0,outlet=''
+let flight=null,flightId=0,loading=null,announced=false,opening=null
+const calm=matchMedia('(prefers-reduced-motion:reduce)')
 const near=()=>V?.data?.spec?.kind==='r'
 const distanceCap=()=>Math.max(45000,42000/Math.max(.25,innerWidth/innerHeight))
 const baseRise=(d,y)=>d>3200?clamp(d*.0018,10,29):clamp(1.15+.34*Math.sqrt(d),1.3,10.8)
@@ -55,7 +57,7 @@ function sync(){
  for(const name of ['parcels','routes','urban','towns'])V.u[name].value=checked(name)
  V.u.parcels.value*=clamp(1.25-cam.d*.0015,.44,1)
  data.layers.density=kind==='s'?.87:kind==='m'?.50:clamp(1.5-cam.d/350,.51,1.30)
- data.layers.draw(cam,selected)
+ if(!flight)data.layers.draw(cam,selected)
  V.dirty=true
  const city=cam.d>9500?null:(tour?.point&&cam.x===tour.point.x&&cam.y===tour.point.y?index.city[tour.point.city]:cityAt(cam.x,cam.y))
  const mode=[kind,city?.id,cam.d>9500,checked('lights'),!!tour].join('/')
@@ -95,50 +97,71 @@ function stopPick(cancel=true){
  pxCard.hide()
  if(cancel)pxCard.reset()
  if(cancel){
+  halt()
   tour=null;searchToken++
   document.body.classList.remove('touring')
   el('nearby').disabled=false
  }
  selected=null;outlet=''
+ delete document.body.dataset.foco
  if(V)V.selected=null
  el('pin').hidden=el('inspect').hidden=true
 }
+// Durante um percurso, a janela larga fica carregada: ir de uma nascente a outra não espera relevo novo.
+function wanted(){
+ const spec=windowFor(cam.x,cam.y,cam.d)
+ if(!tour||spec.kind!=='r'||cam.d<14)return spec
+ const now=V?.data?.spec
+ if(now?.kind==='r'&&now.w===1536&&Math.abs(cam.x-now.x-768)<=500&&Math.abs(cam.y-now.y-768)<=500)return now
+ return windowFor(cam.x,cam.y,300)
+}
+// Lê e instala uma janela de relevo. `still` confirma, depois da leitura, que ela continua sendo a desejada.
+function bring(spec,still){
+ if(inflight===spec.key&&loading)return loading
+ inflight=spec.key
+ const n=++seq
+ const waiting=setTimeout(()=>{if(n===seq)setStatus('Carregando relevo…')},350)
+ loading=(async()=>{
+  try{
+   const data=await gather(spec,world,index)
+   if(seq!==n||!still())return false
+   data.pose=framePose(data)
+   data.layers=layerSet(data,index,V.soft)
+   data.layers.draw(cam)
+   if(spec.w<512)data.stride=1
+   data.layers.density=spec.kind==='r'?.75:.59
+   V.load(data)
+   stopPick(false)
+   if(tour&&!flight)attach()
+   sync()
+   setStatus('',false)
+   document.body.dataset.window=spec.key
+   document.body.dataset.ready='yes'
+   if(embedded&&!announced){announced=true;window.parent.postMessage('atlas-loaded','*')}
+   return true
+  }catch(e){
+   if(seq===n){console.error(e);setStatus(e.message||'Falha ao ler o terreno.')}
+   return false
+  }finally{clearTimeout(waiting);if(n===seq)inflight=''}
+ })()
+ return loading
+}
 async function change(){
  queued=0
- if(!index)return
- const spec=windowFor(cam.x,cam.y,cam.d)
+ if(!index||flight)return
+ const spec=wanted()
  if(V.data?.spec.key===spec.key){
   if(inflight){++seq;inflight='';setStatus('',false)}
   sync()
   return
  }
- if(inflight===spec.key)return
- inflight=spec.key
- const n=++seq
- const waiting=setTimeout(()=>{if(n===seq)setStatus('Carregando relevo…')},350)
- try{
-  const data=await gather(spec,world,index)
-  if(seq!==n||windowFor(cam.x,cam.y,cam.d).key!==spec.key)return
-  data.pose=framePose(data)
-  data.layers=layerSet(data,index,V.soft)
-  data.layers.draw(cam)
-  if(spec.w<512)data.stride=1
-  data.layers.density=spec.kind==='r'?.75:.59
-  V.load(data)
-  stopPick(false)
-  if(tour)attach()
-  sync()
-  setStatus('',false)
-  document.body.dataset.window=spec.key
-  document.body.dataset.ready='yes'
- }catch(e){
-  if(seq===n){console.error(e);setStatus(e.message||'Falha ao ler o terreno.')}
- }finally{clearTimeout(waiting);if(n===seq)inflight=''}
+ return bring(spec,()=>!flight&&wanted().key===spec.key)
 }
 function redraw(delay=false){
  cam.x=clamp(cam.x,0,33280);cam.y=clamp(cam.y,0,22400)
  cam.d=clamp(cam.d,1.8,distanceCap());cam.pitch=clamp(cam.pitch,19,89.5)
- const spec=windowFor(cam.x,cam.y,cam.d)
+ if(flight){sync();return}
+ const spec=wanted()
  if(V?.data){
   if(spec.key!==V.data.spec.key&&selected)stopPick(Math.abs(cam.x-selected.x)>cam.d||Math.abs(cam.y-selected.y)>cam.d||spec.kind!=='r')
   if(Math.abs(cam.x-V.data.spec.x-V.data.spec.w*V.data.spec.step/2)<V.data.spec.w*V.data.spec.step*.55&&
@@ -150,15 +173,100 @@ function redraw(delay=false){
 }
 function jump(x,y,d,pitch=33,yaw=-24){
  stopPick();hideList()
- cam={x,y,d,pitch,yaw}
  if(innerWidth<660)panels(false)
- redraw()
+ fly({x,y,d,pitch,yaw})
+}
+// Voo de câmera no estilo flyTo: afasta, desloca e aproxima numa curva só (van Wijk e Nuij, 2003).
+function route(a,b){
+ const rho=1.42,r2=rho*rho,wide=1.3,w0=a.d*wide,w1=b.d*wide,u1=Math.hypot(b.x-a.x,b.y-a.y)
+ const b0=(w1*w1-w0*w0+r2*r2*u1*u1)/(2*w0*r2*u1),b1=(w1*w1-w0*w0-r2*r2*u1*u1)/(2*w1*r2*u1)
+ const r0=Math.log(Math.sqrt(b0*b0+1)-b0),r1=Math.log(Math.sqrt(b1*b1+1)-b1),S=(r1-r0)/rho
+ if(u1<w0*.002||!Number.isFinite(S)||S<=0){
+  // só aproxima, afasta ou gira
+  const Z=Math.abs(Math.log(w1/w0))/rho,sign=w1<w0?-1:1
+  return {S:Z,peak:Math.max(a.d,b.d),d:s=>a.d*Math.exp(sign*rho*s),u:s=>Z?s/Z:1}
+ }
+ const c0=Math.cosh(r0)
+ return {S,peak:(r0<0&&r1>0?w0*c0:Math.max(w0,w1))/wide,
+  d:s=>w0*c0/Math.cosh(r0+rho*s)/wide,
+  u:s=>w0*((c0*Math.tanh(r0+rho*s)-Math.sinh(r0))/r2)/u1}
+}
+// A janela carregada precisa conter a partida, a chegada e o que se vê em volta no ponto mais alto do voo.
+function holds(spec,a,b,peak){
+ if(windowFor(a.x,a.y,a.d).kind!==spec.kind||windowFor(b.x,b.y,Math.max(b.d,peak)).kind!==spec.kind)return false
+ const hx=spec.w*spec.step/2,hy=spec.h*spec.step/2,m=Math.max(110,1.2*peak)
+ return [a,b].every(p=>Math.abs(p.x-spec.x-hx)<=hx-m&&Math.abs(p.y-spec.y-hy)<=hy-m)
+}
+function halt(){
+ flightId++
+ if(!flight)return
+ flight=null
+ delete document.body.dataset.voo
+}
+async function fly(b,done,least=900){
+ halt()
+ const id=flightId
+ b={x:clamp(b.x,0,33280),y:clamp(b.y,0,22400),d:clamp(b.d,1.8,distanceCap()),pitch:clamp(b.pitch,19,89.5),yaw:b.yaw}
+ const cut=()=>{cam=b;done?.();redraw()}
+ if(calm.matches||!V){cut();return}
+ // na abertura, espera o primeiro relevo para o voo ter de onde partir
+ if(!V.data&&loading)await loading
+ if(id!==flightId)return
+ if(!V.data){cut();return}
+ const a={...cam},p=route(a,b)
+ if(!holds(V.data.spec,a,b,p.peak)){
+  const spec={kind:'r',step:1,w:1536,h:1536,x:Math.round((a.x+b.x)/2)-768,y:Math.round((a.y+b.y)/2)-768}
+  spec.key=['r','voo',spec.x,spec.y].join('_')
+  if(!holds(spec,a,b,p.peak)||!await bring(spec,()=>id===flightId)||id!==flightId){
+   if(id===flightId)cut()
+   return
+  }
+ }else if(inflight){++seq;inflight='';setStatus('',false)}
+ // o desenho vetorial cobre o trajeto inteiro; o do destino é preparado na largada e entra quando a câmera chega perto
+ const reach=Math.max(Math.abs(b.x-a.x),Math.abs(b.y-a.y))+2.6*p.peak
+ V.data.layers.draw({x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(a.d,b.d,p.peak,reach/3.2),yaw:0},selected)
+ flight={a,b,p,done,t:0,last:0,n:0,ms:clamp(1250*p.S,least,2800),turn:((b.yaw-a.yaw)%360+540)%360-180}
+ document.body.dataset.voo='1'
+ sync()
+}
+function advance(now){
+ const f=flight
+ if(!f)return
+ // os dois primeiros quadros levam desenho vetorial à placa e demoram mais: o relógio do voo não conta essa espera
+ if(f.last)f.t+=Math.min(f.n<3?17:100,now-f.last)
+ f.last=now;f.n++
+ const layers=V.data.layers
+ if(f.n===2)layers.ahead({...f.b},selected,V.renderer)
+ const k=Math.min(1,f.t/f.ms)
+ if(k>=1){
+  flight=null
+  cam={...f.b}
+  delete document.body.dataset.voo
+  if(f.n>=2&&!f.sharp)layers.flip(V.u)
+  f.done?.()
+  redraw()
+  return
+ }
+ const e=k<.5?4*k*k*k:1-Math.pow(2-2*k,3)/2,s=e*f.p.S,u=f.p.u(s)
+ cam.x=f.a.x+(f.b.x-f.a.x)*u;cam.y=f.a.y+(f.b.y-f.a.y)*u;cam.d=f.p.d(s)
+ cam.pitch=f.a.pitch+(f.b.pitch-f.a.pitch)*e;cam.yaw=f.a.yaw+f.turn*e
+ if(f.n>2&&!f.sharp&&layers.fits(cam)){f.sharp=true;layers.flip(V.u)}
+ sync()
 }
 function locate(city){
  term.value=city.name
  const [x,y]=city.at
  jump(x,y,innerWidth<650?510:365,39,-25)
  term.blur()
+}
+// Abertura: enquadra Ourinhos e voa até a nascente de referência, já com a ficha aberta.
+function intro(){
+ const [x,y]=index.focus
+ term.value=''
+ stopPick();hideList()
+ cam={x:x-23,y:y+1,d:305,pitch:36,yaw:-22}
+ redraw()
+ startTour(x,y,'nascente inicial',true,false,1700)
 }
 const showState=()=>{term.value='';panels(false);jump(16640,11800,Math.max(29500,36000/(innerWidth/innerHeight)),66,0)}
 const shortcuts={
@@ -249,7 +357,7 @@ function pick(px,py){
  if(!g){stopPick();sync();return}
  startTour(g.x,g.y,'nascente inicial',!near())
 }
-async function startTour(x,y,source,travel=true,only=false){
+async function startTour(x,y,source,travel=true,only=false,least=900){
  const token=++searchToken
  el('nearby').disabled=true
  try{
@@ -266,24 +374,28 @@ async function startTour(x,y,source,travel=true,only=false){
   el('lights').checked=true
   document.body.classList.add('touring')
   panels(false)
-  visit(0,travel)
+  visit(0,travel,least)
  }catch(e){setStatus('A lista de nascentes não pôde ser aberta. '+e.message);console.error(e)}
  finally{if(token===searchToken)el('nearby').disabled=false}
 }
-function visit(position,travel=true){
+function visit(position,travel=true,least=900){
  if(!tour)return
  const point=tour.list.get(position)
  if(!point)return
  tour.point=point
  stopPick(false)
- if(travel){
-  cam.x=point.x;cam.y=point.y;cam.d=clamp(cam.d,16,95)
-  if(cam.pitch<34)cam.pitch=39
+ if(!travel){
+  if(V.data?.lights.some(t=>keyOf(t.x,t.y)===keyOf(point.x,point.y)))attach()
+  redraw()
+  return
  }
- if(V.data?.spec.key===windowFor(cam.x,cam.y,cam.d).key)attach()
- redraw()
+ // a ficha e o destaque já mudam para o destino quando ele está no relevo carregado
+ // o painel do pixel abre na chegada, para não pesar no meio do voo
+ if(V.data?.lights.some(t=>keyOf(t.x,t.y)===keyOf(point.x,point.y)))attach(false)
+ fly({x:point.x,y:point.y,d:clamp(cam.d,16,95),pitch:cam.pitch<34?39:cam.pitch,yaw:cam.yaw},
+  ()=>{if(tour?.point===point&&V.data?.lights.some(t=>keyOf(t.x,t.y)===keyOf(point.x,point.y)))attach()},least)
 }
-function attach(){
+function attach(card=true){
  const p=tour?.point
  if(!p)return
  const g=V.data.lights.find(t=>keyOf(t.x,t.y)===keyOf(p.x,p.y))
@@ -294,17 +406,19 @@ function attach(){
  el('tag').textContent=city?city.name+' - SP':'Fora da malha municipal'
  el('object').textContent=p.n===1?'1 declaração no CAR':number(p.n)+' declarações no mesmo ponto'
  el('detail').textContent='Cota estimada de '+number(Math.round(g.elev))+' m. '+(g.path?.length?'Traçado hipotético de '+lengthLabel(pathLength(g.path))+(outlet?' até o trecho mapeado como '+outlet+'.':' até a drenagem.'):'Sem traçado proposto para esta posição.')
- el('origin').textContent=p.distance<.1?'Origem da busca.':lengthLabel(p.distance)+(tour.source==='centro'?' do centro inicial do mapa.':' da nascente inicial.')
+ el('origin').textContent=p.distance<2?'Origem da busca.':lengthLabel(p.distance)+(tour.source==='centro'?' do centro inicial do mapa.':' da nascente inicial.')
  el('rank').textContent=number(p.rank+1)+' / '+number(tour.list.count)
  el('previous').disabled=p.rank<=0
  el('next').disabled=p.rank>=tour.list.count-1
  el('inspect').hidden=false
- pxCard.open(p,V.data)
+ document.body.dataset.foco=String(p.rank)
+ if(card)pxCard.open(p,V.data)
 }
 function stepTour(amount){
  if(tour?.point)visit(tour.point.rank+amount)
 }
 function zoom(mult,px=V.w/2,py=V.h/2){
+ halt()
  const d=clamp(cam.d*mult,1.8,distanceCap()),ratio=d/cam.d
  const [x,y]=ground(px,py)
  cam.x+=(x-cam.x)*(1-ratio)
@@ -313,6 +427,7 @@ function zoom(mult,px=V.w/2,py=V.h/2){
  redraw(true)
 }
 function drag(dx,dy,angle=false){
+ halt()
  if(angle){cam.yaw-=dx*.25;cam.pitch=clamp(cam.pitch+dy*.22,19,89.5)}
  else {
   const r=cam.yaw*Math.PI/180,k=.954*cam.d/V.h
@@ -355,6 +470,7 @@ function events(){
  map.oncontextmenu=e=>e.preventDefault()
  map.onpointerdown=e=>{
   map.focus({preventScroll:true})
+  halt()
   pointers.set(e.pointerId,[e.clientX,e.clientY])
   map.setPointerCapture(e.pointerId)
   start=[e.clientX,e.clientY,e.button,pointers.size>1]
@@ -386,16 +502,14 @@ function events(){
  map.ondblclick=e=>{const [x,y]=ground(e.clientX,e.clientY);jump(x,y,cam.d*.45,cam.pitch,cam.yaw)}
  el('plus').onclick=()=>zoom(.63)
  el('minus').onclick=()=>zoom(1/.63)
- el('north').onclick=()=>{cam.yaw=0;redraw()}
- el('flat').onclick=()=>{cam.pitch=cam.pitch>78?34:89.5;redraw()}
+ el('north').onclick=()=>fly({...cam,yaw:0})
+ el('flat').onclick=()=>fly({...cam,pitch:cam.pitch>78?34:89.5})
  el('toggle').onclick=()=>panels(el('layers').hidden)
  el('state').onclick=showState
  el('dismiss').onclick=()=>{stopPick();sync()}
  el('near').onclick=()=>{
   if(!selected)return
-  cam.x=selected.x;cam.y=selected.y;cam.d=Math.max(2.2,Math.min(88,cam.d*.44))
-  cam.pitch=Math.max(cam.pitch,43)
-  redraw()
+  fly({x:selected.x,y:selected.y,d:Math.max(2.2,Math.min(88,cam.d*.44)),pitch:Math.max(cam.pitch,43),yaw:cam.yaw})
  }
  el('nearby').onclick=()=>startTour(cam.x,cam.y,'centro')
  el('previous').onclick=()=>stepTour(-1)
@@ -431,8 +545,9 @@ function events(){
   if(e.key==='Escape'){
    if(pxCard.shrink())return
    if(!matches.hidden){hideList();term.blur()}
-   else if(selected||tour){stopPick();sync()}
+   // numa apresentação o percurso está sempre aberto, então Esc fecha o mapa
    else if(embedded)window.parent.postMessage('close-atlas','*')
+   else if(selected||tour){stopPick();sync()}
    return
   }
   if(e.target.matches('select,option'))return
@@ -453,6 +568,9 @@ async function main(){
  index=flags(info)
  for(const city of index.city)city.slug=readable(city)
  V=new Valley(map,labels)
+ V.tick=advance
+ // mesma convenção da versão compacta: ?inspecao expõe o estado da câmera para os testes
+ if('inspecao' in raw)window.atlas={get cam(){return {...cam}},get flying(){return !!flight},get window(){return V.data?.spec.key},get soft(){return V.soft},get device(){return V.device()},get paused(){return !!V.paused},get frames(){return V.frames}}
  V.camera.near=.005;V.camera.far=3200;V.camera.updateProjectionMatrix()
  if(V.soft){V.targets[0].samples=0}
  events()
@@ -462,7 +580,16 @@ async function main(){
  if(c)locate(c)
  else if(raw.vista==='sp')showState()
  else if(raw.vista==='mantiqueira')shortcuts.serra()
- else shortcuts.ourinhos()
+ else{
+  intro()
+  opening=intro
+ }
+ // A apresentação carrega o mapa antes de mostrá-lo. Escondido, ele para de desenhar. Mostrado, refaz a abertura.
+ if(embedded)window.addEventListener('message',e=>{
+  if(e.source!==window.parent)return
+  if(e.data==='atlas-hide')V.paused=true
+  if(e.data==='atlas-show'){V.paused=false;V.dirty=true;opening?.()}
+ })
  if(raw.cubo==='1')cube(null)
  else if(raw.cubo==='treino')cube(null,'train')
  else if(raw.cubo==='passagens')cube(null,'count')
